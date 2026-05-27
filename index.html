@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Human Check</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  min-height:100vh;
+  background:radial-gradient(ellipse at 30% 20%,#1a1a2e 0%,#0d0d0d 70%);
+  display:flex;align-items:center;justify-content:center;
+  font-family:'Space Grotesk',sans-serif;color:#fff;
+}
+.card{
+  background:#161616;border:1px solid #252525;
+  border-radius:24px;padding:40px 36px;width:380px;
+  text-align:center;
+  box-shadow:0 32px 80px rgba(0,0,0,0.6);
+}
+.badge{
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:11px;font-weight:600;letter-spacing:2px;text-transform:uppercase;
+  color:#555;margin-bottom:28px;
+}
+.badge span{width:6px;height:6px;border-radius:50%;background:#22c55e;display:inline-block;}
+h2{font-size:1.5rem;font-weight:700;margin-bottom:8px;}
+.sub{font-size:13px;color:#555;margin-bottom:36px;line-height:1.6;}
+
+/* Ring button */
+.ring-wrap{
+  position:relative;width:160px;height:160px;
+  margin:0 auto 32px;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+svg.ring{width:160px;height:160px;transform:rotate(-90deg);}
+.ring-bg{fill:none;stroke:#1e1e1e;stroke-width:10;}
+.ring-prog{
+  fill:none;stroke:#22c55e;stroke-width:10;
+  stroke-linecap:round;
+  stroke-dasharray:408;
+  stroke-dashoffset:408;
+  transition:stroke-dashoffset 0.05s linear, stroke 0.3s;
+  filter:drop-shadow(0 0 6px rgba(34,197,94,0.5));
+}
+.ring-inner{
+  position:absolute;inset:12px;
+  border-radius:50%;
+  background:#1a1a1a;
+  border:1px solid #252525;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:6px;
+  transition:background 0.3s;
+  user-select:none;
+}
+.ring-icon{font-size:2rem;transition:transform 0.2s;}
+.ring-label{font-size:11px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:#555;transition:color 0.2s;}
+.ring-pct{font-size:1.8rem;font-weight:700;color:#fff;display:none;}
+
+/* States */
+.ring-wrap.holding .ring-inner{background:#1e2b1e;}
+.ring-wrap.holding .ring-label{color:#22c55e;}
+.ring-wrap.holding .ring-icon{transform:scale(1.15);}
+
+.ring-wrap.done .ring-inner{background:#1a2e1a;}
+.ring-wrap.done .ring-icon{display:none;}
+.ring-wrap.done .ring-label{display:none;}
+.ring-wrap.done .ring-pct{display:block;}
+
+/* Status */
+.status{
+  font-size:14px;font-weight:500;
+  padding:12px 20px;border-radius:10px;
+  opacity:0;transform:translateY(6px);
+  transition:opacity 0.3s,transform 0.3s;
+}
+.status.show{opacity:1;transform:translateY(0);}
+.status.ok{background:rgba(34,197,94,0.1);color:#22c55e;border:1px solid rgba(34,197,94,0.2);}
+.status.fail{background:rgba(239,68,68,0.1);color:#ef4444;border:1px solid rgba(239,68,68,0.2);}
+
+.hint{font-size:12px;color:#333;margin-top:20px;}
+
+/* Pulse ring on hover */
+@keyframes pulse-ring{
+  0%{box-shadow:0 0 0 0 rgba(34,197,94,0.15)}
+  70%{box-shadow:0 0 0 16px rgba(34,197,94,0)}
+  100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}
+}
+.ring-wrap:not(.done):hover .ring-inner{animation:pulse-ring 1.5s infinite;}
+
+@keyframes pop{0%{transform:scale(1)}50%{transform:scale(1.12)}100%{transform:scale(1)}}
+.pop{animation:pop 0.3s ease;}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="badge"><span></span> Security Check</div>
+  <h2>Are you human?</h2>
+  <p class="sub">Press and hold the button for <strong>2 seconds</strong>.<br>No puzzles. No clicks. Just hold.</p>
+
+  <div class="ring-wrap" id="ringWrap">
+    <svg class="ring" viewBox="0 0 136 136">
+      <circle class="ring-bg" cx="68" cy="68" r="65"/>
+      <circle class="ring-prog" id="ringProg" cx="68" cy="68" r="65"/>
+    </svg>
+    <div class="ring-inner" id="ringInner">
+      <div class="ring-icon">👆</div>
+      <div class="ring-label">Hold me</div>
+      <div class="ring-pct" id="ringPct">✓</div>
+    </div>
+  </div>
+
+  <div class="status" id="status"></div>
+  <div class="hint" id="hint">Hold anywhere on the circle</div>
+</div>
+
+<script>
+const HOLD_MS = 2000;
+const CIRCUMFERENCE = 2 * Math.PI * 65; // ~408
+
+const wrap = document.getElementById('ringWrap');
+const prog = document.getElementById('ringProg');
+const pct  = document.getElementById('ringPct');
+const statusEl = document.getElementById('status');
+const hint = document.getElementById('hint');
+
+let holding = false;
+let startTime = 0;
+let raf = null;
+let done = false;
+let releaseCount = 0; // anti-bot: too many quick releases = suspicious
+
+prog.style.strokeDasharray = CIRCUMFERENCE;
+prog.style.strokeDashoffset = CIRCUMFERENCE;
+
+function setProgress(p){ // 0..1
+  prog.style.strokeDashoffset = CIRCUMFERENCE * (1 - p);
+  if(p > 0.66) prog.style.stroke = '#22c55e';
+  else if(p > 0.33) prog.style.stroke = '#eab308';
+  else prog.style.stroke = '#ef4444';
+}
+
+function beep(freq, dur){
+  try{
+    const ctx=new(window.AudioContext||window.webkitAudioContext)();
+    const o=ctx.createOscillator(),g=ctx.createGain();
+    o.connect(g);g.connect(ctx.destination);
+    o.frequency.value=freq;
+    g.gain.setValueAtTime(0.3,ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+dur);
+    o.start();o.stop(ctx.currentTime+dur);
+  }catch(e){}
+}
+
+function completeBeep(){
+  [660,880,1100].forEach((f,i)=>setTimeout(()=>beep(f,0.15),i*110));
+}
+
+function showStatus(type, msg){
+  statusEl.className='status show '+type;
+  statusEl.textContent=msg;
+}
+
+function tick(){
+  if(!holding || done) return;
+  const elapsed = Date.now() - startTime;
+  const p = Math.min(elapsed / HOLD_MS, 1);
+  setProgress(p);
+
+  if(p >= 1){
+    onComplete();
+    return;
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+function startHold(e){
+  if(done) return;
+  e.preventDefault();
+  holding = true;
+  startTime = Date.now();
+  wrap.classList.add('holding');
+  hint.textContent = 'Keep holding...';
+  statusEl.className = 'status';
+  raf = requestAnimationFrame(tick);
+}
+
+function endHold(e){
+  if(done || !holding) return;
+  e.preventDefault();
+  holding = false;
+  cancelAnimationFrame(raf);
+  wrap.classList.remove('holding');
+
+  const elapsed = Date.now() - startTime;
+  if(elapsed < HOLD_MS - 50){
+    releaseCount++;
+    setProgress(0);
+    hint.textContent = 'Hold all the way! Try again.';
+    if(releaseCount >= 4){
+      showStatus('fail','Too many failed attempts. Refresh page.');
+      wrap.style.pointerEvents='none';
+      wrap.style.opacity='0.4';
+    } else {
+      showStatus('fail','Released too early! Hold for full 2 seconds.');
+    }
+  }
+}
+
+function onComplete(){
+  done = true;
+  holding = false;
+  cancelAnimationFrame(raf);
+  setProgress(1);
+  wrap.classList.remove('holding');
+  wrap.classList.add('done','pop');
+  pct.textContent = '✓';
+  hint.textContent = '';
+  showStatus('ok','✓ Verified! You are human.');
+  completeBeep();
+  if(navigator.vibrate) navigator.vibrate([30,20,80]);
+}
+
+// Mouse
+wrap.addEventListener('mousedown', startHold);
+document.addEventListener('mouseup', endHold);
+
+// Touch
+wrap.addEventListener('touchstart', startHold, {passive:false});
+document.addEventListener('touchend', endHold, {passive:false});
+document.addEventListener('touchcancel', endHold, {passive:false});
+</script>
+</body>
+</html>
